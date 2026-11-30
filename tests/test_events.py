@@ -1,6 +1,7 @@
 import copy
 import contextlib
 import io
+from datetime import date
 from pathlib import Path
 import tempfile
 import os
@@ -72,6 +73,29 @@ class EventTests(unittest.TestCase):
         for value in (True, "NaN", "Infinity", -1):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 self.result(amount=value)
+
+    def test_input_types_and_precision_are_checked(self):
+        cases = [
+            ({"amount": "unknown"}, "amount must be a decimal number"),
+            ({"amount": "1e-19"}, "at most 18 decimal places"),
+            ({"asset": 42}, "asset must be text"),
+            ({"date": 20240301}, "date must use YYYY-MM-DD"),
+            ({"date": "20240301"}, "date must use YYYY-MM-DD"),
+        ]
+        for fields, diagnostic in cases:
+            with self.subTest(fields=fields), self.assertRaisesRegex(ValueError, diagnostic):
+                self.result(**fields)
+        with self.assertRaisesRegex(ValueError, "each event must be an object"):
+            crypto_client.normalize(None)
+
+    def test_required_basis_and_fair_market_value_are_reported(self):
+        buy = self.result(type="buy", paid_with_cash=True, cost_basis_usd=None)
+        reward = self.result(type="reward", reward_kind="staking", dominion_and_control=True, proceeds_usd=None)
+        for result, field in ((buy, "cost_basis_usd"), (reward, "receipt fair market value")):
+            self.assertFalse(result["complete"])
+            self.assertIn(field, result["missing"])
+        with self.assertRaisesRegex(ValueError, "disposal precedes acquisition"):
+            crypto_check.holding_term(date(2025, 1, 2), date(2025, 1, 1))
 
     def test_aliases_keep_zero_and_reject_conflicts(self):
         self.assertEqual(self.result(proceeds_usd=0, fmv_usd=0)["gain"], Decimal(-100))
